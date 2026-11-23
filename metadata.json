@@ -1,0 +1,8 @@
+{
+  "name": "SGX Synthesize Visualizer",
+  "description": "WebGL audio-reactive VJ synthesizer visualizer with PeerJS mobile controller synchronization.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
