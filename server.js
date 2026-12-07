@@ -23,39 +23,80 @@ const MASK_ASSET_URLS = Object.freeze({
   gear: 'https://summit.spatialgineers.com/holo/gear.png',
   gearG: 'https://summit.spatialgineers.com/holo/gearG.png',
   summitIcon: 'https://summit.spatialgineers.com/holo/summitIcon.png',
-  summitType: 'https://summit.spatialgineers.com/holo/summitType.png'
+  summitType: 'https://summit.spatialgineers.com/holo/summitType.png',
+  etchCircuit: 'https://summit.spatialgineers.com/pilot/tex/etch/circuito.png',
+  etchHexShield: 'https://summit.spatialgineers.com/pilot/tex/etch/escudo-hex.png',
+  etchHolodeck: 'https://summit.spatialgineers.com/pilot/tex/etch/holodeck.png',
+  etchHudPanel: 'https://summit.spatialgineers.com/pilot/tex/etch/panel-hud.png',
+  etchBolts: 'https://summit.spatialgineers.com/pilot/tex/etch/rayos.png',
+  etchEnergyNet: 'https://summit.spatialgineers.com/pilot/tex/etch/red-de-energia.png',
+  sixPillarsCrest: 'https://summit.spatialgineers.com/pilot/tex/los-seis-pilares.png'
 });
 
-const maskCache = new Map();
+const MODEL_ASSET_URLS = Object.freeze({
+  sgxIcon: 'https://cdn.spatialgineers.com/3D%20Branding/SGX%20Icon.glb',
+  guildSeal: 'https://cdn.spatialgineers.com/3D%20Branding/Sgxgs%201.glb',
+  story: 'https://cdn.spatialgineers.com/3D%20Branding/Pilares/Opt/Story%20opt.glb',
+  showcase: 'https://cdn.spatialgineers.com/3D%20Branding/Pilares/Opt/Showcase%20opt.glb',
+  spark: 'https://cdn.spatialgineers.com/3D%20Branding/Pilares/Opt/Spark%20Opt.glb',
+  stage: 'https://cdn.spatialgineers.com/3D%20Branding/Pilares/Opt/Stage%20opt.glb',
+  system: 'https://cdn.spatialgineers.com/3D%20Branding/Pilares/Opt/System%20opt.glb',
+  synthesize: 'https://cdn.spatialgineers.com/3D%20Branding/Pilares/Opt/Synthesize%20opt.glb',
+  apexDrone: 'https://summit.spatialgineers.com/models/apex-drone.glb',
+  highWrench: 'https://summit.spatialgineers.com/models/high-wrench.glb'
+});
 
-app.get('/api/mask-asset/:id', async (req, res) => {
-  const assetId = String(req.params.id || '');
-  if (!Object.hasOwn(MASK_ASSET_URLS, assetId)) {
-    return res.status(404).json({ error: 'Unknown mask asset' });
+const VOICE_ASSET_URLS = Object.freeze({
+  story: 'https://summit.spatialgineers.com/audio/voces-pilares/sgx-story-voz-highcoon.mp3',
+  showcase: 'https://summit.spatialgineers.com/audio/voces-pilares/sgx-showcase-voz-highcoon.mp3',
+  spark: 'https://summit.spatialgineers.com/audio/voces-pilares/sgx-spark-voz-highcoon.mp3',
+  stage: 'https://summit.spatialgineers.com/audio/voces-pilares/sgx-stage-voz-highcoon.mp3',
+  system: 'https://summit.spatialgineers.com/audio/voces-pilares/sgx-system-voz-highcoon.mp3',
+  synthesize: 'https://summit.spatialgineers.com/audio/voces-pilares/sgx-synthesize-voz-highcoon.mp3'
+});
+
+const assetCache = new Map();
+
+async function serveAllowlistedAsset(cachePrefix, mapObj, assetId, defaultContentType, res) {
+  if (!Object.hasOwn(mapObj, assetId)) {
+    return res.status(404).json({ error: 'Unknown asset' });
   }
-
-  const cached = maskCache.get(assetId);
+  const cacheKey = `${cachePrefix}:${assetId}`;
+  const cached = assetCache.get(cacheKey);
   if (cached) {
     res.setHeader('Content-Type', cached.contentType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.send(cached.buffer);
   }
-
   try {
-    const upstream = await fetch(MASK_ASSET_URLS[assetId]);
+    const upstream = await fetch(mapObj[assetId]);
     if (!upstream.ok) {
-      return res.status(502).json({ error: 'Failed to load mask asset' });
+      return res.status(502).json({ error: 'Failed to load asset' });
     }
-    const contentType = upstream.headers.get('content-type') || 'image/png';
+    const contentType = upstream.headers.get('content-type') || defaultContentType;
     const buffer = Buffer.from(await upstream.arrayBuffer());
-    maskCache.set(assetId, { buffer, contentType });
+    assetCache.set(cacheKey, { buffer, contentType });
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.send(buffer);
   } catch {
-    return res.status(502).json({ error: 'Mask asset fetch error' });
+    return res.status(502).json({ error: 'Asset fetch error' });
   }
-});
+}
+
+app.get('/api/mask-asset/:id', (req, res) =>
+  serveAllowlistedAsset('mask', MASK_ASSET_URLS, String(req.params.id || ''), 'image/png', res)
+);
+
+app.get('/api/model-asset/:id', (req, res) =>
+  serveAllowlistedAsset('model', MODEL_ASSET_URLS, String(req.params.id || ''), 'model/gltf-binary', res)
+);
+
+app.get('/api/voice-asset/:id', (req, res) =>
+  serveAllowlistedAsset('voice', VOICE_ASSET_URLS, String(req.params.id || ''), 'audio/mpeg', res)
+);
+
+app.use('/lib', express.static(path.join(__dirname, 'lib')));
 
 app.get(['/', '/index.html'], (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));

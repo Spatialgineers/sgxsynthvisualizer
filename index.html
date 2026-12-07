@@ -53,6 +53,8 @@
     </script>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
@@ -160,14 +162,31 @@
 
         .sgx-panel {
             --sgx-edge: var(--panel-line);
-            --sgx-fill: var(--panel);
+            --sgx-fill:
+                repeating-linear-gradient(
+                    180deg,
+                    rgba(0, 221, 255, 0.025) 0px,
+                    rgba(0, 221, 255, 0.025) 1px,
+                    transparent 1px,
+                    transparent 4px
+                ),
+                linear-gradient(180deg, rgba(50, 82, 123, 0.16) 0%, rgba(14, 15, 18, 0.9) 26%, rgba(10, 11, 14, 0.94) 100%);
             --sgx-cut: var(--cut-lg);
             padding: 12px 16px;
             color: var(--ink);
+            box-shadow: inset 0 1px 0 rgba(0, 221, 255, 0.18);
         }
 
         .sgx-panel--solid {
-            --sgx-fill: var(--panel-solid);
+            --sgx-fill:
+                repeating-linear-gradient(
+                    180deg,
+                    rgba(0, 221, 255, 0.022) 0px,
+                    rgba(0, 221, 255, 0.022) 1px,
+                    transparent 1px,
+                    transparent 4px
+                ),
+                linear-gradient(180deg, rgba(24, 34, 48, 0.96) 0%, rgba(12, 13, 16, 0.97) 24%, rgba(8, 9, 12, 0.98) 100%);
         }
 
         /* Hardware Switch Buttons */
@@ -799,6 +818,12 @@
                     <button id="btn-random-top" type="button" class="sgx-btn" title="Mezcla aleatoria inteligente de shader, paleta y parámetros (Tecla X)">
                         RANDOM
                     </button>
+                    <button id="btn-3d-core-top" type="button" class="sgx-btn sgx-btn--ground" aria-pressed="false" title="Activar núcleo 3D GLB holográfico del pilar activo">
+                        3D CORE
+                    </button>
+                    <button id="btn-pillar-voice" type="button" class="sgx-btn sgx-btn--ground hidden sm:inline-flex" aria-pressed="false" title="Reproducir narración oficial del pilar activo con reactividad FFT">
+                        VOZ PILAR
+                    </button>
                     <span class="sgx-glow hidden sm:inline-flex">
                         <button id="btn-audio-sensor" type="button" class="sgx-btn" aria-pressed="false">
                             MIC FFT
@@ -1024,6 +1049,7 @@
                             <button type="button" class="sgx-btn sgx-btn--ground" data-source="webcam">CÁMARA LOCAL</button>
                             <button type="button" class="sgx-btn sgx-btn--ground" data-source="synth">SEÑAL SGX 3D</button>
                             <button type="button" id="btn-upload-media" class="sgx-btn sgx-btn--cyan">SUBIR MEDIA</button>
+                            <button type="button" id="btn-voice-from-sources" class="sgx-btn sgx-btn--ground">VOZ PILAR</button>
                             <button type="button" id="btn-mic-from-sources" class="sgx-btn sgx-btn--ground sm:hidden">MIC FFT</button>
                             <button type="button" id="btn-snap-from-sources" class="sgx-btn sgx-btn--ground md:hidden">PNG</button>
                             <button type="button" id="btn-obs-from-sources" class="sgx-btn sgx-btn--ground md:hidden">OBS</button>
@@ -1446,6 +1472,7 @@
             { id: 'spark', label: 'SPARK' },
             { id: 'stage', label: 'STAGE' },
             { id: 'system', label: 'SYSTEM' },
+            { id: 'sixPillarsCrest', label: '6 PILARES' },
             { id: 'sgxLogo', label: 'SGX LOGO' },
             { id: 'guild', label: 'GUILD' },
             { id: 'guildColor', label: 'GUILD COLOR' },
@@ -1453,7 +1480,13 @@
             { id: 'gear', label: 'ENGRANE' },
             { id: 'gearG', label: 'ENGRANE G' },
             { id: 'summitIcon', label: 'SUMMIT ICON' },
-            { id: 'summitType', label: 'SUMMIT TYPE' }
+            { id: 'summitType', label: 'SUMMIT TYPE' },
+            { id: 'etchCircuit', label: 'CIRCUITO' },
+            { id: 'etchHexShield', label: 'ESCUDO HEX' },
+            { id: 'etchHolodeck', label: 'HOLODECK' },
+            { id: 'etchHudPanel', label: 'PANEL HUD' },
+            { id: 'etchBolts', label: 'RAYOS ETCH' },
+            { id: 'etchEnergyNet', label: 'RED ENERGÍA' }
         ];
         const SGX_MASK_MAP = Object.fromEntries(SGX_MASKS.map((m) => [m.id, m]));
 
@@ -2814,6 +2847,299 @@
             const initA = hexToRgb(vfxState.color);
             const initB = hexToRgb(vfxState.colorB);
 
+            // ==========================================================
+            // 3D ORBITAL CORE STAGE (Official GLBs + Fresnel + Holo Floor)
+            // ==========================================================
+            const core3dTarget = new THREE.WebGLRenderTarget(1280, 720, {
+                minFilter: THREE.LinearFilter,
+                magFilter: THREE.LinearFilter,
+                format: THREE.RGBAFormat,
+                depthBuffer: true
+            });
+            const core3dScene = new THREE.Scene();
+            const core3dCamera = new THREE.PerspectiveCamera(44, 1280 / 720, 0.1, 60);
+            core3dCamera.position.set(0, 0.45, 5.2);
+            core3dCamera.lookAt(0, -0.05, 0);
+
+            // Backdrop plane fed by drawProceduralSynthSignal (videoTexture)
+            const coreBgMat = new THREE.MeshBasicMaterial({
+                map: videoTexture,
+                depthWrite: false,
+                depthTest: false
+            });
+            const coreBgMesh = new THREE.Mesh(new THREE.PlaneGeometry(16, 9), coreBgMat);
+            coreBgMesh.position.set(0, 0, -6.5);
+            coreBgMesh.renderOrder = -10;
+            core3dScene.add(coreBgMesh);
+
+            // Shader Floor with radial distance fade, engineering grid & audio ripples
+            const holoFloorMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    u_time: { value: 0.0 },
+                    u_audio: { value: 0.0 },
+                    u_colorA: { value: new THREE.Vector3(initA.r, initA.g, initA.b) },
+                    u_colorB: { value: new THREE.Vector3(initB.r, initB.g, initB.b) }
+                },
+                vertexShader: `
+                    varying vec2 vUv;
+                    varying vec3 vWorldPos;
+                    void main() {
+                        vUv = uv;
+                        vec4 wp = modelMatrix * vec4(position, 1.0);
+                        vWorldPos = wp.xyz;
+                        gl_Position = projectionMatrix * viewMatrix * wp;
+                    }
+                `,
+                fragmentShader: `
+                    precision highp float;
+                    uniform float u_time;
+                    uniform float u_audio;
+                    uniform vec3 u_colorA;
+                    uniform vec3 u_colorB;
+                    varying vec2 vUv;
+                    varying vec3 vWorldPos;
+                    void main() {
+                        vec2 p = vWorldPos.xz;
+                        float dist = length(p);
+                        float fade = 1.0 - smoothstep(1.2, 6.2, dist);
+                        if (fade <= 0.005) discard;
+
+                        vec2 grid = abs(fract(p * 2.2 - 0.5) - 0.5) / 0.06;
+                        float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+
+                        float ringWave = sin(dist * 4.5 - u_time * 3.8);
+                        float ring = smoothstep(0.72, 0.98, ringWave) * (0.45 + u_audio * 0.9);
+                        float hexAngle = atan(p.y, p.x);
+                        float spoke = smoothstep(0.95, 1.0, cos(hexAngle * 6.0));
+
+                        vec3 baseGrid = vec3(0.196, 0.322, 0.482) * line * 0.75;
+                        vec3 pulseCol = mix(u_colorB, u_colorA, ring) * (ring * 0.85 + spoke * line * 0.45);
+                        vec3 col = baseGrid + pulseCol;
+                        float alpha = clamp((line * 0.65 + ring * 0.75) * fade, 0.0, 0.92);
+                        gl_FragColor = vec4(col, alpha);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                side: THREE.DoubleSide
+            });
+            const holoFloorMesh = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), holoFloorMat);
+            holoFloorMesh.rotation.x = -Math.PI * 0.5;
+            holoFloorMesh.position.y = -1.55;
+            core3dScene.add(holoFloorMesh);
+
+            // Fresnel Holographic Core Material (from sgx-shaders skill)
+            const holoCoreMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    u_time: { value: 0.0 },
+                    u_audio: { value: 0.0 },
+                    u_colorA: { value: new THREE.Vector3(initA.r, initA.g, initA.b) },
+                    u_colorB: { value: new THREE.Vector3(initB.r, initB.g, initB.b) }
+                },
+                vertexShader: `
+                    varying vec3 vNormalW;
+                    varying vec3 vViewDir;
+                    varying vec3 vWorldPos;
+                    void main() {
+                        vec4 wp = modelMatrix * vec4(position, 1.0);
+                        vWorldPos = wp.xyz;
+                        vNormalW = normalize(mat3(modelMatrix) * normal);
+                        vViewDir = normalize(cameraPosition - wp.xyz);
+                        gl_Position = projectionMatrix * viewMatrix * wp;
+                    }
+                `,
+                fragmentShader: `
+                    precision highp float;
+                    uniform float u_time;
+                    uniform float u_audio;
+                    uniform vec3 u_colorA;
+                    uniform vec3 u_colorB;
+                    varying vec3 vNormalW;
+                    varying vec3 vViewDir;
+                    varying vec3 vWorldPos;
+                    void main() {
+                        float fresnel = pow(1.0 - abs(dot(normalize(vNormalW), normalize(vViewDir))), 1.75);
+                        float scan = 0.65 + 0.35 * sin(vWorldPos.y * 28.0 - u_time * 6.5);
+                        float pulse = 0.5 + 0.5 * sin(u_time * 3.2 + vWorldPos.y * 2.5);
+                        vec3 col = mix(u_colorB, u_colorA, clamp(fresnel * 0.85 + pulse * 0.25, 0.0, 1.0));
+                        col += vec3(1.0) * pow(fresnel, 3.2) * (0.45 + u_audio * 0.8);
+                        float alpha = clamp((0.28 + fresnel * 0.72) * scan + u_audio * 0.25, 0.22, 0.96);
+                        gl_FragColor = vec4(col * (1.1 + u_audio * 0.65), alpha);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+                blending: THREE.AdditiveBlending
+            });
+
+            const holoWireMat = new THREE.MeshBasicMaterial({
+                color: 0xfdcc0d,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.32,
+                blending: THREE.AdditiveBlending
+            });
+
+            const corePivot = new THREE.Group();
+            corePivot.position.set(0, 0.08, 0);
+            core3dScene.add(corePivot);
+
+            // Immediate Procedural Gyroscope Core (shown instantly & framing loaded GLBs)
+            const gyroOuterRing = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.025, 12, 48), holoCoreMat);
+            const gyroInnerRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.02, 10, 6), holoWireMat);
+            const fallbackCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.88, 1), holoCoreMat);
+            const fallbackCrystalWire = new THREE.Mesh(new THREE.OctahedronGeometry(0.92, 1), holoWireMat);
+            const fallbackGroup = new THREE.Group();
+            fallbackGroup.add(fallbackCrystal, fallbackCrystalWire);
+            corePivot.add(gyroOuterRing, gyroInnerRing, fallbackGroup);
+
+            // 6 Orbital Pillar Nodes + Energy Beams connecting to Core
+            const orbitalGroup = new THREE.Group();
+            core3dScene.add(orbitalGroup);
+            const satNodes = [];
+            const beamPositions = new Float32Array(6 * 2 * 3);
+            const beamGeo = new THREE.BufferGeometry();
+            const satGeo = new THREE.OctahedronGeometry(0.16, 0);
+            for (let i = 0; i < 6; i++) {
+                const ang = (i / 6) * Math.PI * 2;
+                const rx = Math.cos(ang) * 2.35;
+                const rz = Math.sin(ang) * 2.35;
+                const ry = Math.sin(i * 1.7) * 0.28;
+                const sat = new THREE.Mesh(satGeo, i % 2 === 0 ? holoCoreMat : holoWireMat);
+                sat.position.set(rx, ry, rz);
+                orbitalGroup.add(sat);
+                satNodes.push(sat);
+                beamPositions[i * 6 + 0] = 0;
+                beamPositions[i * 6 + 1] = 0.08;
+                beamPositions[i * 6 + 2] = 0;
+                beamPositions[i * 6 + 3] = rx;
+                beamPositions[i * 6 + 4] = ry;
+                beamPositions[i * 6 + 5] = rz;
+            }
+            beamGeo.setAttribute('position', new THREE.BufferAttribute(beamPositions, 3));
+            const beamMat = new THREE.LineBasicMaterial({
+                color: 0x00ddff,
+                transparent: true,
+                opacity: 0.48,
+                blending: THREE.AdditiveBlending
+            });
+            const energyBeams = new THREE.LineSegments(beamGeo, beamMat);
+            orbitalGroup.add(energyBeams);
+
+            // Async Official GLB Loader (with Draco support for Pillar opt.glb models)
+            const glbModelCache = new Map();
+            let activeCoreGlbKey = null;
+            let activeCoreGlbGroup = null;
+            let gltfLoaderInstance = null;
+
+            function getSgxGltfLoader() {
+                if (gltfLoaderInstance) return gltfLoaderInstance;
+                if (typeof THREE.GLTFLoader !== 'function') return null;
+                const loader = new THREE.GLTFLoader();
+                if (typeof THREE.DRACOLoader === 'function') {
+                    const draco = new THREE.DRACOLoader();
+                    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+                    loader.setDRACOLoader(draco);
+                }
+                gltfLoaderInstance = loader;
+                return loader;
+            }
+
+            function normalizeAndStyleGlb(rootScene, targetRadius = 1.18) {
+                const holder = new THREE.Group();
+                const clone = rootScene.clone(true);
+                const box = new THREE.Box3().setFromObject(clone);
+                const size = new THREE.Vector3();
+                const center = new THREE.Vector3();
+                box.getSize(size);
+                box.getCenter(center);
+                const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+                const scale = (targetRadius * 2) / maxDim;
+                clone.scale.setScalar(scale);
+                clone.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+
+                const meshes = [];
+                clone.traverse((child) => {
+                    if (child.isMesh) {
+                        meshes.push(child);
+                    }
+                });
+                for (const mesh of meshes) {
+                    mesh.material = holoCoreMat;
+                    const wireClone = new THREE.Mesh(mesh.geometry, holoWireMat);
+                    mesh.add(wireClone);
+                }
+                holder.add(clone);
+                return holder;
+            }
+
+            function syncCore3dModelForPillar(pillarKey) {
+                const modelKey = pillarKey && SGX_PILLARS[pillarKey] ? pillarKey : 'sgxIcon';
+                if (activeCoreGlbKey === modelKey && activeCoreGlbGroup) return;
+                activeCoreGlbKey = modelKey;
+
+                const attachModel = (modelGroup) => {
+                    if (activeCoreGlbGroup) {
+                        corePivot.remove(activeCoreGlbGroup);
+                    }
+                    activeCoreGlbGroup = modelGroup;
+                    fallbackGroup.visible = false;
+                    corePivot.add(activeCoreGlbGroup);
+                };
+
+                const cached = glbModelCache.get(modelKey);
+                if (cached && cached.ready && cached.group) {
+                    attachModel(cached.group);
+                    return;
+                }
+                fallbackGroup.visible = true;
+                if (cached && cached.loading) return;
+
+                const loader = getSgxGltfLoader();
+                if (!loader) return;
+
+                glbModelCache.set(modelKey, { loading: true, ready: false, group: null });
+                loader.load(
+                    `/api/model-asset/${encodeURIComponent(modelKey)}`,
+                    (gltf) => {
+                        if (!gltf || !gltf.scene) return;
+                        const styled = normalizeAndStyleGlb(gltf.scene, 1.18);
+                        glbModelCache.set(modelKey, { loading: false, ready: true, group: styled });
+                        if (activeCoreGlbKey === modelKey) {
+                            attachModel(styled);
+                        }
+                    },
+                    undefined,
+                    () => {
+                        glbModelCache.set(modelKey, { loading: false, ready: false, group: null });
+                    }
+                );
+            }
+
+            // Also load official Guild Seal (Sgxgs 1.glb) into orbital satellite #0
+            (() => {
+                const loader = getSgxGltfLoader();
+                if (!loader || !satNodes[0]) return;
+                loader.load(
+                    '/api/model-asset/guildSeal',
+                    (gltf) => {
+                        if (!gltf || !gltf.scene) return;
+                        const seal = normalizeAndStyleGlb(gltf.scene, 0.34);
+                        satNodes[0].geometry.dispose();
+                        satNodes[0].visible = false;
+                        seal.position.copy(satNodes[0].position);
+                        orbitalGroup.add(seal);
+                        satNodes[0] = seal;
+                    },
+                    undefined,
+                    () => {}
+                );
+            })();
+
+            syncCore3dModelForPillar('synthesize');
+
             const emptyMaskTexture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
             emptyMaskTexture.needsUpdate = true;
             const maskTextureLoader = new THREE.TextureLoader();
@@ -2982,6 +3308,72 @@
             burstPoints.renderOrder = 2;
             scene.add(burstPoints);
 
+            // Effekseer-style Expanding Geometric Shockwave Ring (sgx-effekseer-web-fx skill)
+            const shockwaveMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    u_burstAge: { value: 99.0 },
+                    u_burstOrigin: { value: new THREE.Vector2(0, 0) },
+                    u_aspect: { value: window.innerWidth / Math.max(window.innerHeight, 1) },
+                    u_colorA: { value: new THREE.Vector3(initA.r, initA.g, initA.b) },
+                    u_colorB: { value: new THREE.Vector3(initB.r, initB.g, initB.b) }
+                },
+                vertexShader: `
+                    varying vec2 vNdc;
+                    void main() {
+                        vNdc = position.xy;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    precision highp float;
+                    uniform float u_burstAge;
+                    uniform vec2 u_burstOrigin;
+                    uniform float u_aspect;
+                    uniform vec3 u_colorA;
+                    uniform vec3 u_colorB;
+                    varying vec2 vNdc;
+
+                    void main() {
+                        float dur = 0.82;
+                        if (u_burstAge <= 0.001 || u_burstAge >= dur) discard;
+                        float p = clamp(u_burstAge / dur, 0.0, 1.0);
+                        float ease = 1.0 - pow(1.0 - p, 2.6);
+
+                        vec2 d = vNdc - u_burstOrigin;
+                        d.x *= max(u_aspect, 0.5);
+                        float r = length(d);
+
+                        // Hexagonal distance metric for SGX engineering shockwave
+                        vec2 q = abs(d);
+                        float hexR = max(q.x * 0.866025 + q.y * 0.5, q.y);
+
+                        float radOuter = mix(0.04, 1.15, ease);
+                        float radInner = mix(0.02, 0.72, p);
+                        float wOuter = mix(0.045, 0.008, p);
+                        float wInner = mix(0.032, 0.006, p);
+
+                        float ringHex = smoothstep(wOuter, 0.0, abs(hexR - radOuter));
+                        float ringCirc = smoothstep(wInner, 0.0, abs(r - radInner));
+
+                        float ang = atan(d.y, d.x);
+                        float ticks = smoothstep(0.88, 0.99, cos(ang * 6.0)) * smoothstep(radOuter + 0.08, radOuter - 0.12, hexR) * step(radInner, hexR);
+
+                        float fade = pow(1.0 - p, 1.55);
+                        vec3 col = u_colorA * (ringHex + ticks * 0.65) + u_colorB * ringCirc * 0.95;
+                        float alpha = clamp((ringHex + ringCirc * 0.85 + ticks * 0.45) * fade * 0.85, 0.0, 1.0);
+                        if (alpha <= 0.005) discard;
+                        gl_FragColor = vec4(col, alpha);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                depthTest: false,
+                blending: THREE.AdditiveBlending
+            });
+            const shockwaveMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), shockwaveMat);
+            shockwaveMesh.renderOrder = 3;
+            scene.add(shockwaveMesh);
+
             let burstStartTime = -99;
             let rippleStartTime = -99;
             let glitchPunchLevel = 0;
@@ -2989,6 +3381,7 @@
             function triggerSparkBurst(normX = 0, normY = 0) {
                 if (liteMode || !vfxState.sparks) return;
                 burstMat.uniforms.u_burstOrigin.value.set(normX, normY);
+                shockwaveMat.uniforms.u_burstOrigin.value.set(normX, normY);
                 burstStartTime = clock.getElapsedTime();
             }
 
@@ -3085,12 +3478,19 @@
             const sourceBtns = document.querySelectorAll('[data-source]');
             const sourceReadout = document.getElementById('hud-source-readout');
 
+            const btn3dCoreTop = document.getElementById('btn-3d-core-top');
+
             function updateSourceButtons(selected) {
                 sourceBtns.forEach((b) => {
                     const active = b.dataset.source === selected;
                     b.classList.toggle('is-active', active);
                     b.classList.toggle('sgx-btn--ground', !active);
                 });
+                if (btn3dCoreTop) {
+                    const is3d = selected === 'synth';
+                    btn3dCoreTop.classList.toggle('is-active', is3d);
+                    btn3dCoreTop.setAttribute('aria-pressed', String(is3d));
+                }
             }
 
             async function switchSource(src) {
@@ -3121,6 +3521,12 @@
             sourceBtns.forEach((btn) => {
                 btn.addEventListener('click', () => switchSource(btn.dataset.source));
             });
+
+            if (btn3dCoreTop) {
+                btn3dCoreTop.addEventListener('click', () => {
+                    switchSource(activeSource === 'synth' ? 'loop' : 'synth');
+                });
+            }
 
             function loadLocalMediaFile(file) {
                 if (!file) return;
@@ -3370,6 +3776,10 @@
 
             function applyPillarHudBadge(key) {
                 const p = key ? SGX_PILLARS[key] : null;
+                syncCore3dModelForPillar(key);
+                if (typeof syncPillarVoiceIfPlaying === 'function') {
+                    syncPillarVoiceIfPlaying(key);
+                }
                 if (p) {
                     document.getElementById('hud-pillar-idx').textContent = p.index;
                     document.getElementById('hud-pillar-code').textContent = p.name;
@@ -3659,11 +4069,15 @@
                 }
             });
 
-            // Audio FFT Sensor + Internal 124 BPM Beat Simulator
+            // Audio FFT Sensor + Official Pillar Voice Narration + Internal 124 BPM Beat Simulator
             let audioContext, analyser, dataArray;
             let beatSimEnabled = false;
             let currentAudioLevel = 0;
             let lastBassTrigger = 0;
+            let pillarVoiceAudio = null;
+            let pillarVoiceNode = null;
+            let pillarVoicePlaying = false;
+            let activeVoiceKey = null;
 
             const audioMeterEl = document.getElementById('audio-meter');
             const fftCanvas = document.getElementById('fft-spectrum');
@@ -3671,16 +4085,106 @@
             const uiAudioPct = document.getElementById('audio-pct');
             const btnAudioSensor = document.getElementById('btn-audio-sensor');
             const btnBeatSim = document.getElementById('btn-beat-sim');
+            const btnPillarVoice = document.getElementById('btn-pillar-voice');
+            const btnVoiceFromSources = document.getElementById('btn-voice-from-sources');
+
+            function ensureAudioAnalyser(connectToDestination = false) {
+                if (!audioContext) {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioContext.state === 'suspended') {
+                    audioContext.resume().catch(() => {});
+                }
+                if (!analyser) {
+                    analyser = audioContext.createAnalyser();
+                    analyser.fftSize = 256;
+                    dataArray = new Uint8Array(analyser.frequencyBinCount);
+                }
+                if (connectToDestination && !analyser._connectedDest) {
+                    analyser.connect(audioContext.destination);
+                    analyser._connectedDest = true;
+                }
+            }
+
+            function updatePillarVoiceButtons() {
+                [btnPillarVoice, btnVoiceFromSources].forEach((b) => {
+                    if (!b) return;
+                    b.classList.toggle('is-active', pillarVoicePlaying);
+                    b.setAttribute('aria-pressed', String(pillarVoicePlaying));
+                    b.textContent = pillarVoicePlaying ? 'VOZ: ON' : 'VOZ PILAR';
+                });
+            }
+
+            function startOrSwitchPillarVoice(pillarKey) {
+                const voiceKey = (pillarKey && SGX_PILLARS[pillarKey]) ? pillarKey : 'synthesize';
+                try {
+                    ensureAudioAnalyser(true);
+                    if (!pillarVoiceAudio) {
+                        pillarVoiceAudio = new Audio();
+                        pillarVoiceAudio.crossOrigin = 'anonymous';
+                        pillarVoiceAudio.preload = 'auto';
+                        pillarVoiceAudio.addEventListener('ended', () => {
+                            pillarVoicePlaying = false;
+                            updatePillarVoiceButtons();
+                        });
+                    }
+                    if (!pillarVoiceNode) {
+                        pillarVoiceNode = audioContext.createMediaElementSource(pillarVoiceAudio);
+                        pillarVoiceNode.connect(analyser);
+                    }
+                    if (activeVoiceKey !== voiceKey || pillarVoiceAudio.paused) {
+                        activeVoiceKey = voiceKey;
+                        pillarVoiceAudio.src = `/api/voice-asset/${encodeURIComponent(voiceKey)}`;
+                    }
+                    pillarVoiceAudio.currentTime = 0;
+                    pillarVoiceAudio.play().then(() => {
+                        pillarVoicePlaying = true;
+                        vfxState.audioReact = true;
+                        audioMeterEl.classList.remove('hidden');
+                        updatePillarVoiceButtons();
+                        syncHostControlsFromState();
+                    }).catch(() => {
+                        showAlert('Haz clic nuevamente en VOZ PILAR para iniciar la narración oficial con FFT.');
+                    });
+                } catch {
+                    showAlert('No se pudo inicializar el canal de audio FFT para la narración del pilar.');
+                }
+            }
+
+            function stopPillarVoice() {
+                if (pillarVoiceAudio) {
+                    pillarVoiceAudio.pause();
+                }
+                pillarVoicePlaying = false;
+                updatePillarVoiceButtons();
+            }
+
+            function syncPillarVoiceIfPlaying(pillarKey) {
+                if (!pillarVoicePlaying) return;
+                const nextKey = (pillarKey && SGX_PILLARS[pillarKey]) ? pillarKey : 'synthesize';
+                if (nextKey !== activeVoiceKey) {
+                    startOrSwitchPillarVoice(nextKey);
+                }
+            }
+
+            function togglePillarVoice() {
+                if (pillarVoicePlaying) {
+                    stopPillarVoice();
+                } else {
+                    const currentPillar = findMatchingPillar(vfxState) || 'synthesize';
+                    startOrSwitchPillarVoice(currentPillar);
+                }
+            }
+
+            if (btnPillarVoice) btnPillarVoice.addEventListener('click', togglePillarVoice);
+            if (btnVoiceFromSources) btnVoiceFromSources.addEventListener('click', togglePillarVoice);
 
             btnAudioSensor.addEventListener('click', async () => {
                 try {
                     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                    analyser = audioContext.createAnalyser();
+                    ensureAudioAnalyser(false);
                     const source = audioContext.createMediaStreamSource(stream);
                     source.connect(analyser);
-                    analyser.fftSize = 256;
-                    dataArray = new Uint8Array(analyser.frequencyBinCount);
 
                     beatSimEnabled = false;
                     btnBeatSim.classList.remove('is-active');
@@ -3702,12 +4206,12 @@
                 beatSimEnabled = !beatSimEnabled;
                 btnBeatSim.classList.toggle('is-active', beatSimEnabled);
                 btnBeatSim.setAttribute('aria-pressed', String(beatSimEnabled));
-                btnBeatSim.textContent = beatSimEnabled ? 'BEAT 124: ON' : 'BEAT 124 BPM';
+                btnBeatSim.textContent = beatSimEnabled ? 'BEAT 124: ON' : 'BEAT 124';
                 if (beatSimEnabled) {
                     vfxState.audioReact = true;
                     audioMeterEl.classList.remove('hidden');
                     syncHostControlsFromState();
-                } else if (!analyser) {
+                } else if (!analyser && !pillarVoicePlaying) {
                     audioMeterEl.classList.add('hidden');
                 }
             });
@@ -3794,6 +4298,15 @@
                     }
 
                     const now = Date.now();
+                    let useCore3dTarget = false;
+                    if (activeStreams.length === 0) {
+                        if (activeSource === 'synth') {
+                            useCore3dTarget = true;
+                        } else if (activeSource === 'loop' && defaultVideo.readyState < 2) {
+                            useCore3dTarget = true;
+                        }
+                    }
+
                     if (now - lastDrawTime >= (1000 / vfxState.fps)) {
                         if (activeStreams.length === 1 && activeStreams[0].readyState >= 2) {
                             texCtx.drawImage(activeStreams[0], 0, 0, 1280, 720);
@@ -3824,6 +4337,47 @@
                     }
 
                     const activeAudio = vfxState.audioReact ? currentAudioLevel : 0.0;
+                    const cA = hexToRgb(vfxState.color);
+                    const cB = hexToRgb(vfxState.colorB);
+
+                    if (useCore3dTarget) {
+                        const pulseScale = 1.0 + activeAudio * 0.28 + glitchPunchLevel * 0.18;
+                        corePivot.rotation.y = elapsed * 0.55;
+                        corePivot.rotation.x = Math.sin(elapsed * 0.42) * 0.18;
+                        corePivot.scale.setScalar(pulseScale);
+
+                        gyroOuterRing.rotation.x = elapsed * 0.72;
+                        gyroOuterRing.rotation.y = elapsed * 0.38;
+                        gyroInnerRing.rotation.y = -elapsed * 0.95;
+                        gyroInnerRing.rotation.z = elapsed * 0.54;
+
+                        orbitalGroup.rotation.y = -elapsed * 0.34;
+                        orbitalGroup.rotation.z = Math.sin(elapsed * 0.3) * 0.08;
+                        for (let s = 0; s < satNodes.length; s++) {
+                            satNodes[s].rotation.y = elapsed * 1.4 + s;
+                            satNodes[s].rotation.x = elapsed * 0.9 + s * 0.5;
+                        }
+
+                        holoFloorMat.uniforms.u_time.value = elapsed;
+                        holoFloorMat.uniforms.u_audio.value = activeAudio;
+                        holoFloorMat.uniforms.u_colorA.value.set(cA.r, cA.g, cA.b);
+                        holoFloorMat.uniforms.u_colorB.value.set(cB.r, cB.g, cB.b);
+
+                        holoCoreMat.uniforms.u_time.value = elapsed;
+                        holoCoreMat.uniforms.u_audio.value = activeAudio;
+                        holoCoreMat.uniforms.u_colorA.value.set(cA.r, cA.g, cA.b);
+                        holoCoreMat.uniforms.u_colorB.value.set(cB.r, cB.g, cB.b);
+
+                        holoWireMat.color.setRGB(cA.r, cA.g, cA.b);
+                        beamMat.color.setRGB(cB.r, cB.g, cB.b);
+
+                        renderer.setRenderTarget(core3dTarget);
+                        renderer.clear();
+                        renderer.render(core3dScene, core3dCamera);
+                        renderer.setRenderTarget(null);
+                    }
+
+                    shaderMat.uniforms.tDiffuse.value = useCore3dTarget ? core3dTarget.texture : videoTexture;
                     shaderMat.uniforms.u_mode.value = vfxState.mode;
                     shaderMat.uniforms.u_modeB.value = vfxState.modeB;
                     shaderMat.uniforms.u_maskScale.value = vfxState.maskScale;
@@ -3840,8 +4394,6 @@
                     shaderMat.uniforms.u_punch.value = glitchPunchLevel;
                     shaderMat.uniforms.u_rippleAge.value = Math.max(0, elapsed - rippleStartTime);
 
-                    const cA = hexToRgb(vfxState.color);
-                    const cB = hexToRgb(vfxState.colorB);
                     shaderMat.uniforms.u_color.value.set(cA.r, cA.g, cA.b);
                     shaderMat.uniforms.u_colorB.value.set(cB.r, cB.g, cB.b);
 
@@ -3850,9 +4402,15 @@
                     ambientMat.uniforms.u_colorA.value.set(cA.r, cA.g, cA.b);
                     ambientMat.uniforms.u_colorB.value.set(cB.r, cB.g, cB.b);
 
-                    burstMat.uniforms.u_burstAge.value = Math.max(0, elapsed - burstStartTime);
+                    const bAge = Math.max(0, elapsed - burstStartTime);
+                    burstMat.uniforms.u_burstAge.value = bAge;
                     burstMat.uniforms.u_colorA.value.set(cA.r, cA.g, cA.b);
                     burstMat.uniforms.u_colorB.value.set(cB.r, cB.g, cB.b);
+
+                    shockwaveMat.uniforms.u_burstAge.value = bAge;
+                    shockwaveMat.uniforms.u_colorA.value.set(cA.r, cA.g, cA.b);
+                    shockwaveMat.uniforms.u_colorB.value.set(cB.r, cB.g, cB.b);
+                    shockwaveMesh.visible = !liteMode && vfxState.sparks;
 
                     renderer.render(scene, camera);
                 }
@@ -3875,6 +4433,7 @@
                 ambientMat.uniforms.u_dpr.value = dpr;
                 burstMat.uniforms.u_dpr.value = dpr;
                 burstMat.uniforms.u_aspect.value = w / h;
+                shockwaveMat.uniforms.u_aspect.value = w / h;
             });
 
             // PeerJS Host
