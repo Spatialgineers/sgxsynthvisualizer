@@ -4069,15 +4069,24 @@
                 }
             });
 
-            // Audio FFT Sensor + Official Pillar Voice Narration + Internal 124 BPM Beat Simulator
-            let audioContext, analyser, dataArray;
+            // Audio FFT Sensor (Silent Mic Bus) + Official Pillar Voice Narration (Web Audio Buffer Bus) + 124 BPM Beat Simulator
+            let audioContext = null;
+            let micAnalyser = null;
+            let micDataArray = null;
+            let voiceAnalyser = null;
+            let voiceDataArray = null;
+            let micStream = null;
+            let micSource = null;
+            let micActive = false;
             let beatSimEnabled = false;
             let currentAudioLevel = 0;
             let lastBassTrigger = 0;
-            let pillarVoiceAudio = null;
-            let pillarVoiceNode = null;
+
+            const voiceBufferCache = new Map();
+            let activeVoiceSource = null;
             let pillarVoicePlaying = false;
             let activeVoiceKey = null;
+            let voiceRequestToken = 0;
 
             const audioMeterEl = document.getElementById('audio-meter');
             const fftCanvas = document.getElementById('fft-spectrum');
@@ -4088,22 +4097,31 @@
             const btnPillarVoice = document.getElementById('btn-pillar-voice');
             const btnVoiceFromSources = document.getElementById('btn-voice-from-sources');
 
-            function ensureAudioAnalyser(connectToDestination = false) {
+            async function ensureAudioContext() {
                 if (!audioContext) {
                     audioContext = new (window.AudioContext || window.webkitAudioContext)();
                 }
                 if (audioContext.state === 'suspended') {
-                    audioContext.resume().catch(() => {});
+                    await audioContext.resume();
                 }
-                if (!analyser) {
-                    analyser = audioContext.createAnalyser();
-                    analyser.fftSize = 256;
-                    dataArray = new Uint8Array(analyser.frequencyBinCount);
+                if (!micAnalyser) {
+                    // Strictly isolated analysis-only bus: NEVER connected to audioContext.destination
+                    micAnalyser = audioContext.createAnalyser();
+                    micAnalyser.fftSize = 256;
+                    micDataArray = new Uint8Array(micAnalyser.frequencyBinCount);
                 }
-                if (connectToDestination && !analyser._connectedDest) {
-                    analyser.connect(audioContext.destination);
-                    analyser._connectedDest = true;
+                if (!voiceAnalyser) {
+                    // Dedicated narration bus: voiceSource -> voiceAnalyser -> audioContext.destination
+                    voiceAnalyser = audioContext.createAnalyser();
+                    voiceAnalyser.fftSize = 256;
+                    voiceAnalyser.connect(audioContext.destination);
+                    voiceDataArray = new Uint8Array(voiceAnalyser.frequencyBinCount);
                 }
+            }
+
+            function refreshAudioMeterVisibility() {
+                const anyActive = micActive || pillarVoicePlaying || beatSimEnabled;
+                audioMeterEl.classList.toggle('hidden', !anyActive);
             }
 
             function updatePillarVoiceButtons() {
@@ -4115,48 +4133,76 @@
                 });
             }
 
-            function startOrSwitchPillarVoice(pillarKey) {
+            function stopActiveVoiceSource() {
+                if (activeVoiceSource) {
+                    try {
+                        activeVoiceSource.onended = null;
+                        activeVoiceSource.stop();
+                        activeVoiceSource.disconnect();
+                    } catch { /* already stopped */ }
+                    activeVoiceSource = null;
+                }
+            }
+
+            async function startOrSwitchPillarVoice(pillarKey) {
                 const voiceKey = (pillarKey && SGX_PILLARS[pillarKey]) ? pillarKey : 'synthesize';
+                const reqToken = ++voiceRequestToken;
                 try {
-                    ensureAudioAnalyser(true);
-                    if (!pillarVoiceAudio) {
-                        pillarVoiceAudio = new Audio();
-                        pillarVoiceAudio.crossOrigin = 'anonymous';
-                        pillarVoiceAudio.preload = 'auto';
-                        pillarVoiceAudio.addEventListener('ended', () => {
+                    await ensureAudioContext();
+                    stopActiveVoiceSource();
+                    activeVoiceKey = voiceKey;
+
+                    let decodedBuffer = voiceBufferCache.get(voiceKey);
+                    if (!decodedBuffer) {
+                        const res = await fetch(`/api/voice-asset/${encodeURIComponent(voiceKey)}`);
+                        if (!res.ok) throw new Error('voice_fetch_failed');
+                        const arrBuf = await res.arrayBuffer();
+                        decodedBuffer = await audioContext.decodeAudioData(arrBuf);
+                        voiceBufferCache.set(voiceKey, decodedBuffer);
+                    }
+
+                    // Abort if user stopped or switched pillar while fetching/decoding
+                    if (reqToken !== voiceRequestToken) return;
+
+                    if (audioContext.state === 'suspended') {
+                        await audioContext.resume();
+                    }
+
+                    const source = audioContext.createBufferSource();
+                    source.buffer = decodedBuffer;
+                    source.connect(voiceAnalyser);
+                    source.onended = () => {
+                        if (activeVoiceSource === source) {
+                            activeVoiceSource = null;
                             pillarVoicePlaying = false;
                             updatePillarVoiceButtons();
-                        });
-                    }
-                    if (!pillarVoiceNode) {
-                        pillarVoiceNode = audioContext.createMediaElementSource(pillarVoiceAudio);
-                        pillarVoiceNode.connect(analyser);
-                    }
-                    if (activeVoiceKey !== voiceKey || pillarVoiceAudio.paused) {
-                        activeVoiceKey = voiceKey;
-                        pillarVoiceAudio.src = `/api/voice-asset/${encodeURIComponent(voiceKey)}`;
-                    }
-                    pillarVoiceAudio.currentTime = 0;
-                    pillarVoiceAudio.play().then(() => {
-                        pillarVoicePlaying = true;
-                        vfxState.audioReact = true;
-                        audioMeterEl.classList.remove('hidden');
-                        updatePillarVoiceButtons();
-                        syncHostControlsFromState();
-                    }).catch(() => {
-                        showAlert('Haz clic nuevamente en VOZ PILAR para iniciar la narración oficial con FFT.');
-                    });
+                            refreshAudioMeterVisibility();
+                        }
+                    };
+                    activeVoiceSource = source;
+                    source.start(0);
+
+                    pillarVoicePlaying = true;
+                    vfxState.audioReact = true;
+                    updatePillarVoiceButtons();
+                    refreshAudioMeterVisibility();
+                    syncHostControlsFromState();
                 } catch {
-                    showAlert('No se pudo inicializar el canal de audio FFT para la narración del pilar.');
+                    if (reqToken === voiceRequestToken) {
+                        pillarVoicePlaying = false;
+                        updatePillarVoiceButtons();
+                        refreshAudioMeterVisibility();
+                        showAlert('Haz clic nuevamente en VOZ PILAR para iniciar la narración oficial con FFT.');
+                    }
                 }
             }
 
             function stopPillarVoice() {
-                if (pillarVoiceAudio) {
-                    pillarVoiceAudio.pause();
-                }
+                voiceRequestToken++;
+                stopActiveVoiceSource();
                 pillarVoicePlaying = false;
                 updatePillarVoiceButtons();
+                refreshAudioMeterVisibility();
             }
 
             function syncPillarVoiceIfPlaying(pillarKey) {
@@ -4179,16 +4225,40 @@
             if (btnPillarVoice) btnPillarVoice.addEventListener('click', togglePillarVoice);
             if (btnVoiceFromSources) btnVoiceFromSources.addEventListener('click', togglePillarVoice);
 
+            function stopMicSensor() {
+                if (micSource) {
+                    try { micSource.disconnect(); } catch { /* ignore */ }
+                    micSource = null;
+                }
+                if (micStream) {
+                    micStream.getTracks().forEach((track) => track.stop());
+                    micStream = null;
+                }
+                micActive = false;
+                btnAudioSensor.textContent = 'MIC FFT';
+                btnAudioSensor.classList.remove('is-active');
+                btnAudioSensor.setAttribute('aria-pressed', 'false');
+                refreshAudioMeterVisibility();
+            }
+
             btnAudioSensor.addEventListener('click', async () => {
+                if (micActive) {
+                    stopMicSensor();
+                    return;
+                }
                 try {
                     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-                    ensureAudioAnalyser(false);
-                    const source = audioContext.createMediaStreamSource(stream);
-                    source.connect(analyser);
+                    await ensureAudioContext();
+                    micStream = stream;
+                    micSource = audioContext.createMediaStreamSource(stream);
+                    // Strictly analysis-only: micSource -> micAnalyser (never connected to audioContext.destination)
+                    micSource.connect(micAnalyser);
+                    micActive = true;
 
                     beatSimEnabled = false;
                     btnBeatSim.classList.remove('is-active');
                     btnBeatSim.setAttribute('aria-pressed', 'false');
+                    btnBeatSim.textContent = 'BEAT 124';
 
                     vfxState.audioReact = true;
                     syncHostControlsFromState();
@@ -4196,9 +4266,9 @@
                     btnAudioSensor.textContent = 'MIC FFT: ON';
                     btnAudioSensor.classList.add('is-active');
                     btnAudioSensor.setAttribute('aria-pressed', 'true');
-                    audioMeterEl.classList.remove('hidden');
+                    refreshAudioMeterVisibility();
                 } catch {
-                    showAlert('Permite el micrófono o activa BEAT 124 BPM para probar la reactividad al instante.');
+                    showAlert('Permite el micrófono o activa BEAT 124 para probar la reactividad al instante.');
                 }
             });
 
@@ -4209,27 +4279,40 @@
                 btnBeatSim.textContent = beatSimEnabled ? 'BEAT 124: ON' : 'BEAT 124';
                 if (beatSimEnabled) {
                     vfxState.audioReact = true;
-                    audioMeterEl.classList.remove('hidden');
                     syncHostControlsFromState();
-                } else if (!analyser && !pillarVoicePlaying) {
-                    audioMeterEl.classList.add('hidden');
                 }
+                refreshAudioMeterVisibility();
             });
 
             function computeAudioAndDrawSpectrum(elapsed) {
                 let bass = 0;
                 const bars = 24;
                 const barVals = new Float32Array(bars);
+                let hasLiveAudio = false;
 
-                if (analyser && dataArray) {
-                    analyser.getByteFrequencyData(dataArray);
+                if (micActive && micAnalyser && micDataArray) {
+                    micAnalyser.getByteFrequencyData(micDataArray);
                     let sum = 0;
-                    for (let i = 0; i < 8; i++) sum += dataArray[i];
-                    bass = sum / (8 * 255);
+                    for (let i = 0; i < 8; i++) sum += micDataArray[i];
+                    bass = Math.max(bass, sum / (8 * 255));
                     for (let b = 0; b < bars; b++) {
-                        barVals[b] = dataArray[b * 2] / 255;
+                        barVals[b] = Math.max(barVals[b], micDataArray[b * 2] / 255);
                     }
-                } else if (beatSimEnabled) {
+                    hasLiveAudio = true;
+                }
+
+                if (pillarVoicePlaying && voiceAnalyser && voiceDataArray) {
+                    voiceAnalyser.getByteFrequencyData(voiceDataArray);
+                    let sum = 0;
+                    for (let i = 0; i < 12; i++) sum += voiceDataArray[i];
+                    bass = Math.max(bass, sum / (12 * 255));
+                    for (let b = 0; b < bars; b++) {
+                        barVals[b] = Math.max(barVals[b], voiceDataArray[b * 2] / 255);
+                    }
+                    hasLiveAudio = true;
+                }
+
+                if (!hasLiveAudio && beatSimEnabled) {
                     // 124 BPM punchy kick envelope + synthetic harmonic spectrum
                     const beatPhase = (elapsed * (124 / 60)) % 1;
                     const kick = Math.pow(Math.max(0, 1 - beatPhase * 3.4), 2.2);
